@@ -1,0 +1,15 @@
+name: Fedora build
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    container: fedora:44
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install build tools
+        run: dnf -y --setopt=install_weak_deps=False install gcc-c++ cmake ninja-build qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qtnetworkauth-devel kf6-kwallet-devel extra-cmake-modules
+      - name: Build, run API tests and stage the Plasma package
+        run: bash scripts/install.sh

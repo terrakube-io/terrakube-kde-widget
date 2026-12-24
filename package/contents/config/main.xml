@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kcfg xmlns="http://www.kde.org/standards/kcfg/1.0">
+  <kcfgfile name=""/>
+  <group name="General">
+    <entry name="api" type="String"/>
+    <entry name="web" type="String"/>
+    <entry name="sessionId" type="String"/>
+    <entry name="expiry" type="String"/>
+    <entry name="watchlist" type="String"><default>[]</default></entry>
+    <entry name="interval" type="Int"><default>60</default></entry>
+    <entry name="live" type="Bool"><default>false</default></entry>
+    <entry name="notify" type="Bool"><default>false</default></entry>
+    <entry name="demo" type="Bool"><default>false</default></entry>
+  </group>
+</kcfg>

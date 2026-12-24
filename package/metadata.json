@@ -1,0 +1,14 @@
+{
+  "KPlugin": {
+    "Id": "io.terrakube.watch",
+    "Name": "Terrakube Watch",
+    "Description": "Track Terrakube projects, runs, approvals and drift",
+    "Icon": "view-list-details",
+    "Category": "Development Tools",
+    "Version": "0.1.0",
+    "Website": "https://github.com/terrakube-io/terrakube-kde-widget",
+    "Authors": [{"Name": "Terrakube"}]
+  },
+  "KPackageStructure": "Plasma/Applet",
+  "X-Plasma-API-Minimum-Version": "6.0"
+}
