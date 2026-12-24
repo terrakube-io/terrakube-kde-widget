@@ -1,1 +1,2 @@
+module io.terrakube.watch.backend
 plugin watchbridge

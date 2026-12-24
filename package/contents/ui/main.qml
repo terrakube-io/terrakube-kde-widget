@@ -11,7 +11,12 @@ PlasmoidItem {
     id: root
     readonly property var cfg: Plasmoid.configuration
     readonly property bool demo: cfg.demo
-    readonly property bool connected: !!cfg.sessionId
+    property bool useWallet: false
+    property string temporaryId: ""
+    property string temporaryExpiry: ""
+    readonly property bool connected: !!cfg.sessionId || !!temporaryId
+    readonly property string expiry: temporaryId ? temporaryExpiry : cfg.expiry
+    readonly property bool memoryOnly: !!temporaryId || (!cfg.sessionId && !useWallet)
     readonly property var samples: Model.demo()
     property var catalog: []
     property var runs: []
@@ -27,7 +32,8 @@ PlasmoidItem {
     property var project: null
     property int tab: 0
     property string filter: ""
-    property bool settings: !connected && !demo
+    property bool settings: false
+    property bool preferences: false
     readonly property var selected: demo ? samples.projects : JSON.parse(cfg.watchlist || '[]')
     readonly property int count: runs.filter(r => r.state === 'Failed' || r.state === 'Approval').length
     readonly property bool activeJobs: runs.some(r => Model.match(r, 'Running'))
@@ -51,7 +57,8 @@ PlasmoidItem {
         client.request(Object.assign({
             op: action,
             api: cfg.api,
-            session: session || cfg.sessionId
+            memoryOnly: memoryOnly,
+            session: session || temporaryId || cfg.sessionId
         }, extra || {}));
     }
     function refresh() {
@@ -88,15 +95,14 @@ PlasmoidItem {
                 job: r.id
             });
     }
-    function toggle(p) {
-        const list = selected.filter(x => x.id !== p.id);
-        if (list.length === selected.length)
-            list.push(p);
+    function setSelection(projects, include) {
+        const list = Model.selection(selected, projects, include);
         cfg.watchlist = JSON.stringify(list);
         runs = runs.filter(r => list.some(x => x.id === r.project));
     }
     function cancelLogin() {
         client.cancel();
+        notice = "";
         op = "";
         session = "";
     }
@@ -107,6 +113,8 @@ PlasmoidItem {
     }
     function clearSession() {
         denied = false;
+        temporaryId = '';
+        temporaryExpiry = '';
         cfg.sessionId = '';
         cfg.expiry = '';
         session = '';
@@ -115,6 +123,7 @@ PlasmoidItem {
         issues = [];
         updated = '';
         navigate();
+        preferences = false;
         settings = true;
     }
     function signIn(api, web) {
@@ -133,10 +142,25 @@ PlasmoidItem {
     }
     Native.WatchClient {
         id: client
+        onProgress: stage => {
+            if (stage === 'wallet')
+                root.notice = 'Waiting for KWallet. Check for an unlock prompt.'
+            else if (stage === 'browser')
+                root.notice = 'Finish sign-in in the browser on this KDE desktop.'
+            else
+                root.notice = 'Checking the Terrakube login endpoint…'
+        }
         onCompleted: result => {
+            root.notice = '';
             const action = root.op;
             root.op = '';
             if (result.error) {
+                if (action === 'context' && !['401', 'expired'].includes(result.error)) {
+                    root.details = { error: result.error };
+                    if (result.error === '403')
+                        root.accessDenied(true);
+                    return;
+                }
                 root.notice = Model.message(result.error);
                 if (['401', 'expired'].includes(result.error)) {
                     root.clearSession();
@@ -155,9 +179,16 @@ PlasmoidItem {
                 return;
             }
             if (action === 'login') {
-                root.cfg.expiry = String(result.expires);
-                root.cfg.sessionId = root.session;
+                if (root.memoryOnly) {
+                    root.temporaryExpiry = String(result.expires);
+                    root.temporaryId = root.session;
+                } else {
+                    root.cfg.expiry = String(result.expires);
+                    root.cfg.sessionId = root.session;
+                }
                 root.session = '';
+                root.preferences = false;
+                root.settings = true;
                 root.request('catalog');
                 return;
             }
@@ -205,13 +236,19 @@ PlasmoidItem {
         interval: 10000
         repeat: true
         triggeredOnStart: true
-        onTriggered: if (!root.op && Number(root.cfg.expiry) <= Date.now() / 1000) {
+        onTriggered: if (!root.op && Number(root.expiry) <= Date.now() / 1000) {
             client.notify(Model.message('expired'));
             root.request('logout');
             root.clearSession();
         }
     }
-    Component.onCompleted: refresh()
+    Component.onCompleted: {
+        settings = !demo && (!connected || !selected.length);
+        if (connected && settings)
+            request('catalog');
+        else
+            refresh();
+    }
     compactRepresentation: MouseArea {
         implicitWidth: K.Units.iconSizes.medium
         implicitHeight: K.Units.iconSizes.medium

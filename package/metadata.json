@@ -6,6 +6,7 @@
     "Icon": "view-list-details",
     "Category": "Development Tools",
     "Version": "0.1.0",
+    "License": "Apache-2.0",
     "Website": "https://github.com/terrakube-io/terrakube-kde-widget",
     "Authors": [{"Name": "Terrakube"}]
   },

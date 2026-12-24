@@ -41,4 +41,11 @@ check(
         throw new Failure('401');
     }).error === '401',
 );
+const details = data => execute({ op: 'context', job: '4' }, () => data).details;
+check(Object.keys(details({})).length === 0);
+check(details({ policyEvaluation: { status: 'PASSED' } }).policy === 'PASSED');
+check(details({ structuredOutputStatus: { state: 'PENDING' } }).pending);
+check(details({ 'infracost/example': { totalMonthlyCost: '15' } }).cost[2] === 15);
+check(details({ infracostSteps: { first: { status: 'ERROR' } } }).costError);
+check(execute({ op: 'context', job: '4' }, () => null).error === 'response');
 true;

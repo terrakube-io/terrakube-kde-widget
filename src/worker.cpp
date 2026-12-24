@@ -14,11 +14,17 @@
 #include <QTimer>
 #include <kwallet.h>
 #include <memory>
+#include <iostream>
 
 using Object = QJsonObject;
 static Object error(QString name) { return {{"error", name}}; }
 static QByteArray encode(Object o) { return QJsonDocument(o).toJson(QJsonDocument::Compact); }
 static qint64 now() { return QDateTime::currentSecsSinceEpoch(); }
+
+static void sendResult(Object result) {
+    puts(encode(result).constData());
+    fflush(stdout);
+}
 
 static bool endpoint(const QString &s) {
     QUrl u(s, QUrl::StrictMode);
@@ -67,11 +73,14 @@ class Transport : public QObject {
         return fetch(api + path, body, true).toVariantMap();
     }
     Object login() {
+        sendResult({{"stage", "discovery"}});
         const auto discovery = QStringLiteral("/.well-known/terraform.json");
         const auto origin = QUrl(api).adjusted(QUrl::RemovePath).toString();
         auto reply = fetch(origin + discovery, {}, false);
         if (reply.contains("error") && api != origin)
             reply = fetch(api + discovery, {}, false);
+        if (reply.contains("error"))
+            return error("network");
         auto login =
             QJsonDocument::fromJson(reply["data"].toString().toUtf8()).object()["login.v1"].toObject();
         auto ports = login["ports"].toArray();
@@ -101,13 +110,22 @@ class Transport : public QObject {
         flow.setPkceMethod(QOAuth2AuthorizationCodeFlow::PkceMethod::S256);
         flow.setReplyHandler(&callback);
         QEventLoop loop;
-        connect(&flow, &QAbstractOAuth::authorizeWithBrowser, &loop,
-                [](const QUrl &url) { QDesktopServices::openUrl(url); });
+        bool failed = false;
+        connect(&flow, &QAbstractOAuth::authorizeWithBrowser, &loop, [&](const QUrl &url) {
+            failed = !QDesktopServices::openUrl(url);
+            if (failed)
+                loop.quit();
+            else
+                sendResult({{"stage", "browser"}});
+        });
         connect(&flow, &QAbstractOAuth::granted, &loop, &QEventLoop::quit);
         connect(&flow, &QAbstractOAuth::requestFailed, &loop, &QEventLoop::quit);
         QTimer::singleShot(590000, &loop, &QEventLoop::quit);
         flow.grant();
-        loop.exec();
+        if (!failed)
+            loop.exec();
+        if (failed)
+            return error("browser");
         auto expiry = flow.expirationAt().toSecsSinceEpoch();
         if (flow.token().isEmpty() || expiry <= now() || expiry > now() + 365 * 86400)
             return error("cancelled");
@@ -115,39 +133,57 @@ class Transport : public QObject {
     }
 };
 
-static Object run(QJSEngine &engine, Object args) {
+struct Session {
+    QString key;
+    Object credential;
+};
+
+static Object run(QJSEngine &engine, Object args, Session &memory) {
     Transport transport;
     transport.api = args["api"].toString();
     const auto session = args["session"].toString();
     const auto op = args["op"].toString();
     if (!endpoint(transport.api) || !QRegularExpression("^[a-fA-F0-9-]{36}$").match(session).hasMatch())
         return error("url");
-    std::unique_ptr<KWallet::Wallet> wallet(KWallet::Wallet::openWallet(KWallet::Wallet::NetworkWallet(), 0));
-    const QString folder = "Terrakube Watch";
-    if (!wallet || (!wallet->hasFolder(folder) && !wallet->createFolder(folder)) ||
-        !wallet->setFolder(folder))
-        return error("wallet");
     const auto key = transport.api + "#" + session;
-    if (op == "logout") {
-        if (wallet->hasEntry(key) && wallet->removeEntry(key) != 0)
+    const bool temporary = args["memoryOnly"].toBool();
+    std::unique_ptr<KWallet::Wallet> wallet;
+    if (!memory.key.isEmpty() && (!temporary || memory.key != key || op == "login"))
+        return error("expired");
+    if (!temporary) {
+        sendResult({{"stage", "wallet"}});
+        wallet.reset(KWallet::Wallet::openWallet(KWallet::Wallet::NetworkWallet(), 0));
+        const QString folder = "Terrakube Watch";
+        if (!wallet || (!wallet->hasFolder(folder) && !wallet->createFolder(folder)) ||
+            !wallet->setFolder(folder))
             return error("wallet");
-        return {{"cleared", true}};
     }
+    auto clear = [&]() {
+        memory = {};
+        return !wallet || !wallet->hasEntry(key) || wallet->removeEntry(key) == 0;
+    };
+    if (op == "logout")
+        return clear() ? Object{{"cleared", true}} : error("wallet");
     if (op == "login") {
         const auto credential = transport.login();
         if (credential.contains("error"))
             return credential;
-        if (wallet->writePassword(key, QString::fromUtf8(encode(credential))) != 0)
+        if (temporary)
+            memory = {key, credential};
+        else if (wallet->writePassword(key, QString::fromUtf8(encode(credential))) != 0)
             return error("wallet");
         return {{"expires", credential["expires"]}};
     }
-    QString raw;
-    if (wallet->readPassword(key, raw) != 0)
-        return error("wallet");
-    const auto credential = QJsonDocument::fromJson(raw.toUtf8()).object();
+    Object credential = memory.credential;
+    if (wallet) {
+        QString raw;
+        if (wallet->readPassword(key, raw) != 0)
+            return error("wallet");
+        credential = QJsonDocument::fromJson(raw.toUtf8()).object();
+    }
     transport.token = credential["token"].toString();
     if (credential["expires"].toInteger() <= now() || transport.token.isEmpty()) {
-        wallet->removeEntry(key);
+        clear();
         return error("expired");
     }
     QJSEngine::setObjectOwnership(&transport, QJSEngine::CppOwnership);
@@ -158,7 +194,7 @@ static Object run(QJSEngine &engine, Object args) {
         return error("response");
     const auto result = Object::fromVariantMap(data.toVariant().toMap());
     if (result["error"] == "401")
-        wallet->removeEntry(key);
+        clear();
     return result;
 }
 
@@ -183,9 +219,13 @@ int main(int argc, char **argv) {
     }
     if (engine.evaluate(source).isError())
         return 2;
-    QFile input;
-    if (!input.open(stdin, QIODevice::ReadOnly)) return 2;
-    auto result = run(engine, QJsonDocument::fromJson(input.readAll()).object());
-    puts(encode(result).constData());
+    Session memory;
+    std::string line;
+    while (std::getline(std::cin, line)) {
+        auto args = QJsonDocument::fromJson(QByteArray::fromStdString(line)).object();
+        sendResult(run(engine, args, memory));
+        if (memory.key.isEmpty())
+            break;
+    }
 }
 #include "worker.moc"

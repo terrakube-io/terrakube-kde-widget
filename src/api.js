@@ -171,13 +171,22 @@ function latest(container) {
         )[0]?.[1];
 }
 
+function legacyCosts(data) {
+    const steps = {};
+    for (const key of Object.keys(data))
+        if (key.startsWith('infracost/')) steps[key] = data[key];
+    return latest(steps);
+}
+
 function context(data) {
+    if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Failure('response');
     const result = {};
+    if (data.structuredOutputStatus?.state === 'PENDING') result.pending = true;
     if (data.policyEvaluation?.status) result.policy = clean(data.policyEvaluation.status);
     const c =
         latest(data.infracostSteps) ??
         latest(data.infracost) ??
-        latest(Object.fromEntries(Object.entries(data).filter(([key]) => key.startsWith('infracost/'))));
+        legacyCosts(data);
     if (c?.status === 'ERROR') result.costError = true;
     else if (c) {
         const values = [c.pastTotalMonthlyCost, c.totalMonthlyCost, c.diffTotalMonthlyCost].map(amount);
